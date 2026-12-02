@@ -4014,54 +4014,25 @@ CoFundBills Cooperative
     const allCellMembers = [...realMembers, ...avatarMembers.slice(0,avatarCount)];
     const memberFirstNames = allCellMembers.map(m=>m.fullName.split(" ")[0]).join(", ");
 
-    // Build per-member email drafts and send ONE consolidated email to admin for review & forwarding
-    const memberDrafts = realMembers.map(m => {
-      const t = getTier(m.contributionTier||1);
-      return `──────────────────────────
-TO: ${m.fullName} <${m.email||"(no email)"}>
-SUBJECT: CoFundBills — Your Contribution Cell is Now Active!
-──────────────────────────
-Dear ${m.fullName},
-
-Great news! Your CoFundBills contribution cell has been formed and is now active.
-
-Cell Code: ${cellCode}
-Your Tier: ${t.label} (${t.name})
-Cell Members (10): ${memberFirstNames}
-
-YOUR PAYMENT SCHEDULE:
-Month 1 (your activation payment) — Already paid ✅
-Month 2 — Due by: ${fmtDate(nextDeadline)}
-
-Monthly contributions of ${fmtNGN(t.monthly)} are due by the last day of each month. The last week of each month is your reminder window. Missing the deadline costs you ${Math.abs(t.pts.missed)} credit score points.
-
-Your cycle payout of ${fmtNGN(t.cyclePayout)} will be disbursed at the end of Month 10.
-
-Log in to track your cell progress: cofundbills.vercel.app
-Questions? WhatsApp +234 909 999 4816
-
-Warm regards,
-CoFundBills Cooperative`;
-    }).join("\n\n");
-
+    // Send admin a summary notification first
     await sendEmail({
       to_email: ADMIN_EMAIL,
       to_name: ADMIN_NAME,
-      subject: `[ACTION REQUIRED] New Cell ${cellCode} — ${realMembers.length} member email${realMembers.length!==1?"s":""} to forward`,
-      message: `A new contribution cell has been successfully created in the database.
-
-Cell Code: ${cellCode}
-Real Members: ${realMembers.length}
-Avatar Seats: ${avatarCount}
-Activated: ${now.toDateString()}
-
-Please review and forward each draft below to the respective member's email address.
-
-${ memberDrafts }
-
-──────────────────────────
-This is an admin notification from CoFundBills. Do not reply to this email.`,
+      subject: `[ACTION REQUIRED] New Cell ${cellCode} Activated — Forward ${realMembers.length} member emails`,
+      message: `A new contribution cell has been successfully created.\n\nCell Code: ${cellCode}\nReal Members: ${realMembers.length}\nAvatar Seats: ${avatarCount}\nActivated: ${now.toDateString()}\n\nYou will receive ${realMembers.length} separate emails below — one per member. Each email is ready to forward directly to the member's address shown in the subject line.\n\nPlease forward each one promptly.\n\n— CoFundBills System`,
     });
+
+    // Send one clean email to admin per member (ready to forward)
+    for(const m of realMembers){
+      const t = getTier(m.contributionTier||1);
+      const memberEmail = m.email||"(no email on file)";
+      await sendEmail({
+        to_email: ADMIN_EMAIL,
+        to_name: ADMIN_NAME,
+        subject: `FORWARD TO: ${memberEmail} — CoFundBills Cell ${cellCode} Activation`,
+        message: `Dear ${m.fullName},\n\nGreat news! Your CoFundBills contribution cell has been formed and is now active.\n\nCell Code: ${cellCode}\nYour Tier: ${t.label} (${fmtNGN(t.monthly)}/month)\nCell Members (10): ${memberFirstNames}\n\nYOUR PAYMENT SCHEDULE:\nMonth 1 (your activation payment) — Already paid\nMonth 2 — Due by: ${fmtDate(nextDeadline)}\n\nMonthly contributions of ${fmtNGN(t.monthly)} are due by the last day of each month. The last week of each month is your reminder window. Missing the deadline costs you ${Math.abs(t.pts.missed)} credit score points.\n\nYour cycle payout of ${fmtNGN(t.cyclePayout)} will be disbursed at the end of Month 10.\n\nLog in to track your cell progress: https://cofundbills.vercel.app\nQuestions? WhatsApp: +234 909 999 4816\n\nWarm regards,\nCoFundBills Cooperative`,
+      });
+    }
 
     await loadCells();
     showToast(`Cell ${cellCode} formed! Admin notified — please forward member emails.`);
