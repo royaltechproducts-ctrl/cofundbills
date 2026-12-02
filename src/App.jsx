@@ -4071,8 +4071,10 @@ This is an admin notification from CoFundBills. Do not reply to this email.`,
   // = Admin: manually activate cell with avatars =
   const handleForceFormCell = async () => {
     const AVATAR_CODES_FC = new Set(["CFB-RVZYUB","CFB-T9Y6JP","CFB-BNAH26","CFB-B83MYM","CFB-MQUVPZ"]);
-    const {data:seated} = await supabase.from("cfb_cell_members").select("link_code");
-    const seatedCodes = new Set((seated||[]).map(s=>s.link_code));
+    // Only exclude members seated in ACTIVE cells — orphaned seats from failed activations are ignored
+    const activeCellCodes = new Set(cells.filter(c=>c.status==="active").map(c=>c.cell_code));
+    const {data:seated} = await supabase.from("cfb_cell_members").select("link_code,cell_code");
+    const seatedCodes = new Set((seated||[]).filter(s=>activeCellCodes.has(s.cell_code)).map(s=>s.link_code));
     // Only real (non-avatar) members in the queue
     const queue = Object.values(members).filter(m=>
       m.status==="active" && m.memberType!=="admin" &&
