@@ -3988,7 +3988,7 @@ CoFundBills Cooperative
     // Write cell record — abort if DB write fails
     const {error:cellErr} = await supabase.from("cfb_cells").insert({
       cell_code:cellCode, status:"active",
-      contribution_tier:0,
+      contribution_tier:1,
       started_at:now.toISOString(), month_number:1,
       activation_month:activationMonth,
       next_payment_deadline:nextDeadlineStr,
