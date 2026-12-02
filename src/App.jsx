@@ -3984,17 +3984,22 @@ CoFundBills Cooperative
     const activationMonth = now.toISOString().slice(0,7);
     const nextDeadline = new Date(now.getFullYear(), now.getMonth()+2, 0);
     const nextDeadlineStr = nextDeadline.toISOString().slice(0,10);
-    await supabase.from("cfb_cells").insert({
+
+    // Write cell record — abort if DB write fails
+    const {error:cellErr} = await supabase.from("cfb_cells").insert({
       cell_code:cellCode, status:"active",
       contribution_tier:0,
       started_at:now.toISOString(), month_number:1,
       activation_month:activationMonth,
       next_payment_deadline:nextDeadlineStr,
     });
+    if(cellErr){ showToast(`Cell DB write failed: ${cellErr.message}`,"error"); return null; }
+
     for(const m of realMembers){
-      await supabase.from("cfb_cell_members").insert({
+      const {error:seatErr} = await supabase.from("cfb_cell_members").insert({
         cell_code:cellCode, link_code:m.linkCode, seat_type:"contributing"
       });
+      if(seatErr){ showToast(`Seat insert failed for ${m.fullName}: ${seatErr.message}`,"error"); }
     }
     // Insert avatar placeholder seats
     for(let i=0;i<avatarCount;i++){
@@ -4002,19 +4007,21 @@ CoFundBills Cooperative
         cell_code:cellCode, link_code:"AVATAR", seat_type:"contributing"
       });
     }
+
     // Build full 10-member name list (real + avatar names from members object)
     const AVATAR_CODES_EMAIL = new Set(["CFB-RVZYUB","CFB-T9Y6JP","CFB-BNAH26","CFB-B83MYM","CFB-MQUVPZ"]);
     const avatarMembers = Object.values(members).filter(m=>AVATAR_CODES_EMAIL.has(m.linkCode));
     const allCellMembers = [...realMembers, ...avatarMembers.slice(0,avatarCount)];
     const memberFirstNames = allCellMembers.map(m=>m.fullName.split(" ")[0]).join(", ");
 
-    for(const m of realMembers){
+    // Build per-member email drafts and send ONE consolidated email to admin for review & forwarding
+    const memberDrafts = realMembers.map(m => {
       const t = getTier(m.contributionTier||1);
-      if(m.email) {
-        await sendEmail({
-          to_email:m.email, to_name:m.fullName,
-          subject:`CoFundBills — Your Contribution Cell is Now Active!`,
-          message:`Dear ${m.fullName},
+      return `──────────────────────────
+TO: ${m.fullName} <${m.email||"(no email)"}>
+SUBJECT: CoFundBills — Your Contribution Cell is Now Active!
+──────────────────────────
+Dear ${m.fullName},
 
 Great news! Your CoFundBills contribution cell has been formed and is now active.
 
@@ -4034,12 +4041,30 @@ Log in to track your cell progress: cofundbills.vercel.app
 Questions? WhatsApp +234 909 999 4816
 
 Warm regards,
-CoFundBills Cooperative`,
-        });
-      }
-    }
+CoFundBills Cooperative`;
+    }).join("\n\n");
+
+    await sendEmail({
+      to_email: ADMIN_EMAIL,
+      to_name: ADMIN_NAME,
+      subject: `[ACTION REQUIRED] New Cell ${cellCode} — ${realMembers.length} member email${realMembers.length!==1?"s":""} to forward`,
+      message: `A new contribution cell has been successfully created in the database.
+
+Cell Code: ${cellCode}
+Real Members: ${realMembers.length}
+Avatar Seats: ${avatarCount}
+Activated: ${now.toDateString()}
+
+Please review and forward each draft below to the respective member's email address.
+
+${ memberDrafts }
+
+──────────────────────────
+This is an admin notification from CoFundBills. Do not reply to this email.`,
+    });
+
     await loadCells();
-    showToast(`Cell ${cellCode} formed with ${realMembers.length} members${avatarCount>0?` + ${avatarCount} avatar seat${avatarCount!==1?"s":""}` : ""}!`);
+    showToast(`Cell ${cellCode} formed! Admin notified — please forward member emails.`);
     return cellCode;
   };
 
