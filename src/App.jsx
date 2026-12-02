@@ -3720,6 +3720,17 @@ CoFundBills Cooperative
                       {c.status==="active"&&(
                         <button className="btn btn-sm btn-green" onClick={()=>completeCycle(c.cell_code,c.seats||[])}>Complete Cycle</button>
                       )}
+                      {c.status==="active"&&(
+                        <button className="btn btn-sm" style={{background:"#F59E0B",color:"#fff"}} onClick={async()=>{
+                          const current = c.next_payment_deadline||"";
+                          const val = prompt(`Edit payment deadline for ${c.cell_code}:\n\nCurrent: ${current}\n\nEnter new deadline (YYYY-MM-DD):`, current);
+                          if(!val||val.trim()===current) return;
+                          if(!/^\d{4}-\d{2}-\d{2}$/.test(val.trim())){showToast("Invalid date format. Use YYYY-MM-DD","error");return;}
+                          const {error} = await supabase.from("cfb_cells").update({next_payment_deadline:val.trim()}).eq("cell_code",c.cell_code);
+                          if(error){showToast(`Update failed: ${error.message}`,"error");return;}
+                          await loadCells();showToast(`Deadline updated to ${val.trim()}`);
+                        }}>✏️ Edit Deadline</button>
+                      )}
                     </div>
                   </div>
                   <CellVisual cell={c}/>
@@ -3982,7 +3993,7 @@ CoFundBills Cooperative
     const cellCode = genCode("CELL-");
     const now = new Date();
     const activationMonth = now.toISOString().slice(0,7);
-    const nextDeadline = new Date(now.getFullYear(), now.getMonth()+2, 0);
+    const nextDeadline = new Date(now.getFullYear(), now.getMonth()+1, 0);
     const nextDeadlineStr = nextDeadline.toISOString().slice(0,10);
 
     // Write cell record — abort if DB write fails
