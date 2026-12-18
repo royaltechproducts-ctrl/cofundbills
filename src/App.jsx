@@ -452,6 +452,20 @@ export default function App() {
 
   // = Confirmation dialog =
   const [confirm, setConfirm] = useState(null);
+  // Admin member browser
+  const [memQuery, setMemQuery] = useState("");
+  const [memFilter, setMemFilter] = useState("all");
+  const [memOpen, setMemOpen] = useState(null);          // link code of the member being viewed
+  const [memDetail, setMemDetail] = useState({loading:false, contribs:[], events:[]});
+  const openMemberRecord = async (linkCode) => {
+    setMemOpen(linkCode);
+    setMemDetail({loading:true, contribs:[], events:[]});
+    const [c,e] = await Promise.all([
+      supabase.from("cfb_contributions").select("*").eq("link_code",linkCode).order("confirmed_at",{ascending:false}),
+      supabase.from("cfb_credit_events").select("*").eq("link_code",linkCode).order("created_at",{ascending:false}).limit(50),
+    ]);
+    setMemDetail({loading:false, contribs:c.data||[], events:e.data||[]});
+  };
   // Usage: await showConfirm("Are you sure?") returns true/false
   const showConfirm = (msg) => new Promise(resolve => {
     setConfirm({msg, resolve});
@@ -3547,27 +3561,102 @@ CoFundBills Cooperative
           </div>
 
           {/* Members tab */}
-          {adminTab==="members"&&(
+          {adminTab==="members"&&(()=>{
+            const q = memQuery.trim().toLowerCase();
+            const seatOf = (code)=>cells.flatMap(c=>(c.seats||[]).filter(x=>x.link_code===code).map(x=>({...x,cell:c})));
+            const filtered = allMembersList.filter(m=>{
+              if(memFilter==="active" && m.status!=="active") return false;
+              if(memFilter==="pending" && m.status!=="pending") return false;
+              if(memFilter==="incell" && seatOf(m.linkCode).length===0) return false;
+              if(memFilter==="queue" && (m.status!=="active" || seatOf(m.linkCode).length>0)) return false;
+              if(!q) return true;
+              return [m.fullName,m.email,m.phone,m.linkCode].some(v=>String(v||"").toLowerCase().includes(q));
+            });
+            const m = memOpen ? members[memOpen] : null;
+            if(m){
+              const seats = seatOf(m.linkCode);
+              const myLoans = loans.filter(l=>l.link_code===m.linkCode);
+              const myBills = billApps.filter(b=>b.link_code===m.linkCode);
+              const t = getTier(m.contributionTier||1);
+              const fmtD = d=>d?new Date(d).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}):"—";
+              const Row = ({k,v})=>(<div style={{display:"flex",justifyContent:"space-between",gap:12,padding:"6px 0",borderBottom:`1px solid ${C.border}`,fontSize:13}}><span style={{color:C.muted}}>{k}</span><span style={{fontWeight:600,color:C.dark,textAlign:"right",wordBreak:"break-word"}}>{v||"—"}</span></div>);
+              const Box = ({title,children})=>(<div style={{background:C.white,border:`1px solid ${C.border}`,borderRadius:12,padding:14,marginBottom:12}}><div style={{fontWeight:800,color:C.navy,fontSize:14,marginBottom:8}}>{title}</div>{children}</div>);
+              return(
+                <div>
+                  <button className="btn btn-ghost btn-sm" style={{marginBottom:12}} onClick={()=>setMemOpen(null)}>← Back to all members</button>
+                  <div style={{background:`linear-gradient(135deg,${C.navy},${C.blue})`,color:C.white,borderRadius:14,padding:18,marginBottom:12}}>
+                    <div style={{fontSize:20,fontWeight:900}}>{m.fullName}</div>
+                    <div style={{fontSize:12,opacity:.85,marginTop:2}}>{m.linkCode} · {m.memberType} · {t.label} · <b>{m.status}</b></div>
+                    <div style={{display:"flex",gap:18,flexWrap:"wrap",marginTop:12,fontSize:12}}>
+                      <div><div style={{opacity:.7}}>Months paid</div><div style={{fontSize:18,fontWeight:900}}>{m.monthsContributed}/{CYCLE_MONTHS}</div></div>
+                      <div><div style={{opacity:.7}}>Contribution balance</div><div style={{fontSize:18,fontWeight:900}}>{fmtNGN(m.contributionBalance)}</div></div>
+                      <div><div style={{opacity:.7}}>Credit score</div><div style={{fontSize:18,fontWeight:900}}>{m.creditScore}</div></div>
+                      <div><div style={{opacity:.7}}>Cycles done</div><div style={{fontSize:18,fontWeight:900}}>{m.cyclesCompleted}</div></div>
+                    </div>
+                  </div>
+                  <Box title="👤 Profile">
+                    <Row k="Email" v={m.email}/><Row k="Phone" v={m.phone}/><Row k="Occupation" v={m.occupation}/>
+                    <Row k="Address" v={[m.address,m.state,m.country].filter(Boolean).join(", ")}/>
+                    <Row k="Next of kin" v={[m.nokName,m.nokRelationship,m.nokPhone].filter(Boolean).join(" · ")}/>
+                    <Row k="Bank" v={[m.bankName,m.accountName,m.accountNumber].filter(Boolean).join(" · ")}/>
+                    <Row k="Referral code" v={m.refCode}/><Row k="Joined" v={fmtD(m.joinedAt)}/><Row k="Activated" v={fmtD(m.activatedAt)}/>
+                    <Row k="Monthly contribution" v={fmtNGN(t.monthly)}/>
+                    <Row k="Bill support balance" v={fmtNGN(m.billSupportBalance)}/><Row k="Loan balance" v={fmtNGN(m.loanBalance)}/>
+                  </Box>
+                  <Box title="🔵 Cell seats">
+                    {seats.length===0?<div style={{fontSize:13,color:C.muted}}>Not seated in any cell yet{m.status==="active"?" (waiting in the queue).":"."}</div>
+                      : seats.map((x,i)=>(<div key={i} style={{fontSize:13,padding:"6px 0",borderBottom:`1px solid ${C.border}`}}><b>{x.cell_code}</b> · {x.seat_type} · cell {x.cell.status} · cell month {x.cell.month_number||1}</div>))}
+                  </Box>
+                  <Box title={`💳 Payment history (${memDetail.contribs.length})`}>
+                    {memDetail.loading?<div style={{fontSize:13,color:C.muted}}>Loading…</div>
+                      : memDetail.contribs.length===0?<div style={{fontSize:13,color:C.muted}}>No payments logged in cfb_contributions.</div>
+                      : memDetail.contribs.map((p,i)=>(<div key={i} style={{display:"flex",justifyContent:"space-between",gap:8,fontSize:13,padding:"6px 0",borderBottom:`1px solid ${C.border}`}}><span>Month {p.month_number} · {p.cell_code}</span><span style={{fontWeight:700}}>{fmtNGN(p.amount)} <span style={{color:C.muted,fontWeight:400}}>· {fmtD(p.confirmed_at||p.created_at)} · {p.status}</span></span></div>))}
+                  </Box>
+                  <Box title="⭐ Credit score history">
+                    {memDetail.loading?<div style={{fontSize:13,color:C.muted}}>Loading…</div>
+                      : memDetail.events.length===0?<div style={{fontSize:13,color:C.muted}}>No credit events.</div>
+                      : memDetail.events.map((e,i)=>(<div key={i} style={{fontSize:13,padding:"6px 0",borderBottom:`1px solid ${C.border}`}}><b style={{color:Number(e.points)>=0?"#166534":C.error}}>{Number(e.points)>=0?"+":""}{e.points}</b> · {e.description||e.event_type} <span style={{color:C.muted}}>· {fmtD(e.created_at)}</span></div>))}
+                  </Box>
+                  <Box title={`🏦 Loans (${myLoans.length}) & Bill support (${myBills.length})`}>
+                    {myLoans.length+myBills.length===0?<div style={{fontSize:13,color:C.muted}}>No loan or bill support requests.</div>:<>
+                      {myLoans.map((l,i)=>(<div key={"l"+i} style={{fontSize:13,padding:"6px 0",borderBottom:`1px solid ${C.border}`}}>Loan · {fmtNGN(l.amount)} · <b>{l.status}</b> <span style={{color:C.muted}}>· {fmtD(l.requested_at)}</span></div>))}
+                      {myBills.map((b,i)=>(<div key={"b"+i} style={{fontSize:13,padding:"6px 0",borderBottom:`1px solid ${C.border}`}}>Bill support · {b.bill_type||"bill"} · {fmtNGN(b.amount)} · <b>{b.status}</b> <span style={{color:C.muted}}>· {fmtD(b.requested_at)}</span></div>))}
+                    </>}
+                  </Box>
+                </div>
+              );
+            }
+            const chips=[["all","All"],["active","Active"],["pending","Pending"],["incell","In a cell"],["queue","Queue"]];
+            return(
             <div className="table-wrap">
-              <div className="table-head">All Members ({allMembersList.length})</div>
-              {allMembersList.map(m=>(
-                <div key={m.linkCode} className="table-row">
+              <div className="table-head">Members ({filtered.length} of {allMembersList.length})</div>
+              <div style={{padding:12,borderBottom:`1px solid ${C.border}`}}>
+                <input placeholder="🔍 Search name, email, phone or link code" value={memQuery} onChange={e=>setMemQuery(e.target.value)}
+                  style={{width:"100%",padding:"10px 12px",border:`1.5px solid ${C.border}`,borderRadius:10,fontSize:14,boxSizing:"border-box"}}/>
+                <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>
+                  {chips.map(([k,l])=>(<button key={k} className={"btn btn-sm "+(memFilter===k?"btn-navy":"btn-ghost")} onClick={()=>setMemFilter(k)}>{l}</button>))}
+                </div>
+              </div>
+              {filtered.length===0&&<div style={{padding:20,textAlign:"center",color:C.muted,fontSize:13}}>No members match.</div>}
+              {filtered.map(m=>(
+                <div key={m.linkCode} className="table-row" style={{cursor:"pointer"}} onClick={()=>openMemberRecord(m.linkCode)}>
                   <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8,flexWrap:"wrap"}}>
                     <div>
-                      <div style={{fontWeight:700,color:C.navy}}>{m.fullName}</div>
+                      <div style={{fontWeight:700,color:C.navy}}>{m.fullName} <span style={{color:C.blue,fontSize:12}}>›</span></div>
                       <div style={{fontSize:11,color:C.muted}}>{m.email}</div>
                       <div style={{fontSize:11,color:C.muted}}>{m.linkCode}</div>
                     </div>
                     <div style={{textAlign:"right",fontSize:12}}>
                       <div>{m.memberType} · {getTier(m.contributionTier||1).label}</div>
-                      <div style={{color:C.muted}}>{m.creditScore} pts · {m.cyclesCompleted} cycles</div>
+                      <div style={{color:C.muted}}>{m.monthsContributed}/{CYCLE_MONTHS} months · {m.creditScore} pts · {m.cyclesCompleted} cycles</div>
                       <span className="pill" style={{background:m.status==="active"?"#BBF7D0":"#FEE2E2",color:m.status==="active"?"#166534":C.error}}>{m.status}</span>
                     </div>
                   </div>
                 </div>
               ))}
             </div>
-          )}
+            );
+          })()}
 
           {/* Pending tab */}
           {adminTab==="pending"&&(
@@ -3824,7 +3913,7 @@ CoFundBills Cooperative
                           return(
                             <div key={sx.link_code} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",padding:"8px 0",borderTop:"1px solid #DCFCE7"}}>
                               <div>
-                                <div style={{fontWeight:700,color:C.navy,fontSize:13}}>{m.fullName}</div>
+                                <div style={{fontWeight:700,color:C.navy,fontSize:13}}>{m.fullName} <button className="btn btn-sm btn-ghost" style={{padding:"2px 8px",fontSize:11,marginLeft:6}} onClick={()=>{setAdminTab("members");openMemberRecord(m.linkCode);window.scrollTo({top:0,behavior:"smooth"});}}>View record ›</button></div>
                                 <div style={{fontSize:11,color:C.muted}}>{m.linkCode} · {fmtNGN(getTier(c.contribution_tier||1).monthly)}/mo · {paid} of {CYCLE_MONTHS} months recorded{upToDate&&!done?" · up to date":""}</div>
                               </div>
                               {done
