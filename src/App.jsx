@@ -456,6 +456,12 @@ export default function App() {
   const showConfirm = (msg) => new Promise(resolve => {
     setConfirm({msg, resolve});
   });
+  // Same dialog with a "date payment was received" picker. Resolves to "YYYY-MM-DD", or null if cancelled.
+  const showConfirmDate = (msg) => new Promise(resolve => {
+    setConfirm({msg, resolve, withDate:true});
+  });
+  const todayStr = () => { const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
+  const fmtRecvDate = (d) => new Date(d+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
   const ConfirmDialog = () => {
     if(!confirm) return null;
     return(
@@ -467,15 +473,28 @@ export default function App() {
             padding:"18px 22px",color:"#fff"}}>
             <div style={{fontWeight:900,fontSize:16}}>⚠️ Confirm Action</div>
           </div>
-          <div style={{padding:"22px",fontSize:14,color:C.dark,lineHeight:1.7}}>
+          <div style={{padding:"22px",fontSize:14,color:C.dark,lineHeight:1.7,whiteSpace:"pre-line",maxHeight:"60vh",overflowY:"auto"}}>
             {confirm.msg}
           </div>
+          {confirm.withDate&&(
+            <div style={{padding:"0 22px 18px"}}>
+              <label style={{display:"block",fontSize:12,fontWeight:700,color:C.navy,marginBottom:6}}>Date payment was received</label>
+              <input id="cfb-recv-date" type="date" defaultValue={todayStr()} max={todayStr()}
+                style={{width:"100%",padding:"10px 12px",border:`1.5px solid ${C.border}`,borderRadius:10,fontSize:14,boxSizing:"border-box"}}/>
+            </div>
+          )}
           <div style={{padding:"14px 22px",borderTop:`1px solid ${C.border}`,
             display:"flex",gap:10,justifyContent:"flex-end",background:C.bg}}>
             <button className="btn btn-ghost" onClick={()=>{
-              confirm.resolve(false); setConfirm(null);
+              confirm.resolve(confirm.withDate?null:false); setConfirm(null);
             }}>Cancel</button>
             <button className="btn btn-green" onClick={()=>{
+              if(confirm.withDate){
+                const el = document.getElementById("cfb-recv-date");
+                const v = el && el.value;
+                if(!v || v>todayStr()){ showToast("Choose the date the payment was received (not a future date).","error"); return; }
+                confirm.resolve(v); setConfirm(null); return;
+              }
               confirm.resolve(true); setConfirm(null);
             }}>✅ Yes, Proceed</button>
           </div>
@@ -1018,8 +1037,9 @@ CoFundBills Cooperative`});
     if(!mem) return;
     const t = getTier(mem.contributionTier||1);
     const monthNum = (mem.monthsContributed||0)+1;
-    const ok = await showConfirm(`Record Month ${monthNum} payment of ${fmtNGN(t.monthly)} for ${mem.fullName} (${linkCode})?\n\nThis will:\n• Add 1 month to their record (Month ${monthNum})\n• Credit ${fmtNGN(t.benefitPool)} to their benefit pool\n• Award ${t.pts.contribution} credit score points\n• Send them a confirmation email`);
-    if(!ok) return;
+    const recvDate = await showConfirmDate(`Record Month ${monthNum} payment of ${fmtNGN(t.monthly)} for ${mem.fullName} (${linkCode})?\n\nThis will:\n• Add 1 month to their record (Month ${monthNum})\n• Credit ${fmtNGN(t.benefitPool)} to their benefit pool\n• Award ${t.pts.contribution} credit score points\n• Send them a confirmation email`);
+    if(!recvDate) return;
+    const recvLabel = fmtRecvDate(recvDate);
     await supabase.from("cfb_members").update({
       months_contributed:(mem.monthsContributed||0)+1,
       contribution_balance:(mem.contributionBalance||0)+t.benefitPool,
@@ -1028,7 +1048,7 @@ CoFundBills Cooperative`});
     await supabase.from("cfb_credit_events").insert({
       link_code:linkCode, event_type:"contribution",
       points:t.pts.contribution,
-      description:`Pre-cell Month ${(mem.monthsContributed||0)+1} payment received — ${t.label} (queue)`,
+      description:`Pre-cell Month ${(mem.monthsContributed||0)+1} payment received ${recvLabel} — ${t.label} (queue)`,
     });
     await supabase.from("cfb_funds").update({
       balance:(funds.bill_support||0)+t.billSupport
@@ -1043,7 +1063,7 @@ CoFundBills Cooperative`});
       await sendEmail({
         to_email:mem.email, to_name:mem.fullName,
         subject:"CoFundBills — Monthly Payment Received (Queue)",
-        message:`Dear ${mem.fullName},\n\nYour Month ${(mem.monthsContributed||0)+1} contribution of ${fmtNGN(t.monthly)} has been received and credited to your account.\n\nYour cell is still forming. This payment is counted as your Month ${(mem.monthsContributed||0)+1} contribution — when your cell activates, your next payment due will be Month ${(mem.monthsContributed||0)+2}.\n\nCurrent contributions recorded: ${(mem.monthsContributed||0)+1} month(s)\nBenefit pool balance: ${fmtNGN((mem.contributionBalance||0)+t.benefitPool)}\n\nLog in to check your status: cofundbills.vercel.app\nQuestions? WhatsApp +234 909 999 4816\n\nWarm regards,\nCoFundBills Cooperative`,
+        message:`Dear ${mem.fullName},\n\nYour Month ${(mem.monthsContributed||0)+1} contribution of ${fmtNGN(t.monthly)}, received on ${recvLabel}, has been credited to your account.\n\nYour cell is still forming. This payment is counted as your Month ${(mem.monthsContributed||0)+1} contribution — when your cell activates, your next payment due will be Month ${(mem.monthsContributed||0)+2}.\n\nCurrent contributions recorded: ${(mem.monthsContributed||0)+1} month(s)\nBenefit pool balance: ${fmtNGN((mem.contributionBalance||0)+t.benefitPool)}\n\nLog in to check your status: cofundbills.vercel.app\nQuestions? WhatsApp +234 909 999 4816\n\nWarm regards,\nCoFundBills Cooperative`,
       });
     }
     await loadMembers(); await loadFunds();
@@ -1205,6 +1225,57 @@ The member has been notified by email to make their first contribution of ${fmtN
     }
     await loadMembers(); await loadCells(); await loadFunds();
     showToast("Contribution recorded.");
+  };
+
+  // = Record a payment for a member who is already seated in a cell =
+  // Same steps and same effects as handleRecordQueuePayment (benefit pool, credit points, funds, email),
+  // plus a row in cfb_contributions. One month per click; refuses a month that is already on record.
+  const handleRecordCellPayment = async (cellCode, linkCode) => {
+    const cell = cells.find(c=>c.cell_code===cellCode);
+    const mem = members[linkCode];
+    if(!cell||!mem) return;
+    const t = getTier(cell.contribution_tier||mem.contributionTier||1);
+    const monthNum = (mem.monthsContributed||0)+1;
+    if(monthNum>CYCLE_MONTHS){ showToast(`${mem.fullName} has already paid all ${CYCLE_MONTHS} months for this cycle.`,"error"); return; }
+    const cellMonth = cell.month_number||1;
+    const ahead = monthNum>cellMonth ? `\n\nNote: this is ahead of the cell's current month (Month ${cellMonth}) — recorded as an advance payment.` : "";
+    const recvDate = await showConfirmDate(`Record Month ${monthNum} payment of ${fmtNGN(t.monthly)} for ${mem.fullName} (${linkCode}) in ${cellCode}?\n\nThis will:\n• Add 1 month to their record (Month ${monthNum})\n• Credit ${fmtNGN(t.benefitPool)} to their benefit pool\n• Award ${t.pts.contribution} credit score points\n• Add the contribution to the cooperative funds\n• Send them a confirmation email${ahead}\n\nThis cannot be undone.`);
+    if(!recvDate) return;
+    const recvLabel = fmtRecvDate(recvDate);
+    // never record the same month twice
+    const {data:dup} = await supabase.from("cfb_contributions").select("id")
+      .eq("cell_code",cellCode).eq("link_code",linkCode).eq("month_number",monthNum).eq("status","confirmed").limit(1);
+    if(dup && dup.length>0){ showToast(`Month ${monthNum} is already recorded for ${mem.fullName}.`,"error"); return; }
+    const {error:logErr} = await supabase.from("cfb_contributions").insert({
+      cell_code:cellCode, link_code:linkCode, month_number:monthNum,
+      amount:t.monthly, benefit_pool:t.benefitPool, bill_support:t.billSupport,
+      loan_fund:t.loanFund||0, administration:t.admin, contingency:t.contingency,
+      status:"confirmed", confirmed_at:new Date(recvDate+"T12:00:00").toISOString(),
+    });
+    if(logErr) showToast(`Payment log row not saved (${logErr.message}) — continuing with the member record.`,"error");
+    await supabase.from("cfb_members").update({
+      months_contributed:monthNum,
+      contribution_balance:(mem.contributionBalance||0)+t.benefitPool,
+      credit_score:(mem.creditScore||0)+t.pts.contribution,
+    }).eq("link_code",linkCode);
+    await supabase.from("cfb_credit_events").insert({
+      link_code:linkCode, event_type:"contribution", points:t.pts.contribution,
+      cell_code:cellCode, seat_type:"contributing",
+      description:`Month ${monthNum} contribution received ${recvLabel} — ${t.label} · ${cellCode}`,
+    });
+    const bsKey = (funds[`bill_support_t${t.id}`]!==undefined) ? `bill_support_t${t.id}` : "bill_support";
+    await supabase.from("cfb_funds").update({balance:(funds[bsKey]||0)+t.billSupport}).eq("fund_type",bsKey);
+    await supabase.from("cfb_funds").update({balance:(funds.administration||0)+t.admin}).eq("fund_type","administration");
+    await supabase.from("cfb_funds").update({balance:(funds.contingency||0)+t.contingency}).eq("fund_type","contingency");
+    if(mem.email) {
+      await sendEmail({
+        to_email:mem.email, to_name:mem.fullName,
+        subject:`CoFundBills — Month ${monthNum} Payment Received`,
+        message:`Dear ${mem.fullName},\n\nYour Month ${monthNum} contribution of ${fmtNGN(t.monthly)} for cell ${cellCode}, received on ${recvLabel}, has been credited to your account.\n\nMonths paid: ${monthNum} of ${CYCLE_MONTHS}\nCurrent contribution balance: ${fmtNGN((mem.contributionBalance||0)+t.benefitPool)}\n\nThank you for your consistency.\n\nCoFundBills Cooperative`,
+      });
+    }
+    await loadMembers(); await loadCells(); await loadFunds();
+    showToast(`Month ${monthNum} payment (received ${recvLabel}) recorded for ${mem.fullName}`);
   };
 
   const completeCycle = async (cellCode, seats) => {
@@ -3734,6 +3805,41 @@ CoFundBills Cooperative
                     </div>
                   </div>
                   <CellVisual cell={c}/>
+                  {c.status==="active"&&(()=>{
+                    const RESERVE = new Set(["CFB-RVZYUB","CFB-T9Y6JP","CFB-BNAH26","CFB-B83MYM","CFB-MQUVPZ","AVATAR"]);
+                    const payers = (c.seats||[]).filter(sx=>sx.seat_type==="contributing"&&!RESERVE.has(sx.link_code));
+                    if(payers.length===0) return null;
+                    return(
+                      <div style={{background:"#F0FDF4",border:"1.5px solid #86EFAC",borderRadius:12,padding:14,marginTop:-4}}>
+                        <div style={{fontWeight:800,color:"#166534",fontSize:13,marginBottom:2}}>💳 Record member payments — {c.cell_code}</div>
+                        <div style={{fontSize:11,color:C.muted,marginBottom:10}}>Cell is on Month {c.month_number||1}/{CYCLE_MONTHS}. Click once per payment received; each click records the member's next unpaid month.</div>
+                        {payers.map(sx=>{
+                          const m = members[sx.link_code];
+                          if(!m) return null;
+                          const paid = m.monthsContributed||0;
+                          const next = paid+1;
+                          const cm = c.month_number||1;
+                          const done = paid>=CYCLE_MONTHS;
+                          const upToDate = paid>=cm;
+                          return(
+                            <div key={sx.link_code} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",padding:"8px 0",borderTop:"1px solid #DCFCE7"}}>
+                              <div>
+                                <div style={{fontWeight:700,color:C.navy,fontSize:13}}>{m.fullName}</div>
+                                <div style={{fontSize:11,color:C.muted}}>{m.linkCode} · {fmtNGN(getTier(c.contribution_tier||1).monthly)}/mo · {paid} of {CYCLE_MONTHS} months recorded{upToDate&&!done?" · up to date":""}</div>
+                              </div>
+                              {done
+                                ? <span className="pill" style={{background:"#BFDBFE",color:C.blue}}>All {CYCLE_MONTHS} months paid</span>
+                                : <button className={"btn btn-sm "+(upToDate?"":"btn-green")}
+                                    style={upToDate?{background:"#E5E7EB",color:C.navy}:undefined}
+                                    onClick={()=>handleRecordCellPayment(c.cell_code,sx.link_code)}>
+                                    ✅ Record Month {next} Payment{upToDate?" (advance)":""}
+                                  </button>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
