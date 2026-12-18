@@ -3538,6 +3538,7 @@ CoFundBills Cooperative
               showToast(`Monthly reminders sent to ${sent} members.`);
             }}>📧 Send Monthly Reminders</button>
             <button className="btn btn-outline btn-sm" onClick={()=>setView("landing")}>🏠 Home</button>
+            <button className="btn btn-gold btn-sm" onClick={()=>{setIsAdmin(false);setMemOpen(null);setView("landing");}}>🔒 Log Out</button>
           </div>
         </div>
 
@@ -4533,7 +4534,7 @@ CoFundBills Cooperative
 
       {/* Navbar */}
       <nav className="nav">
-        <div className="nav-logo" onClick={()=>{setMember(null);setView("landing");}}>
+        <div className="nav-logo" onClick={()=>{ if(isAdmin) setView("admin"); else if(member){setView("portal");setPortalTab("dashboard");} else setView("landing"); }}>
           <span>CFB</span>
           <div><div style={{fontSize:12,lineHeight:1}}>CoFundBills</div><div style={{fontSize:9,opacity:.6,fontWeight:400}}>Cooperative</div></div>
         </div>
@@ -4548,10 +4549,15 @@ CoFundBills Cooperative
           <button className="btn btn-outline btn-sm nav-btn-sm" style={{color:C.gold,borderColor:C.gold}}
             onClick={()=>{setView("ajo");setAjoView("landing");}}>🧺 Import Ajo</button>
 
-          {member?(
+          {isAdmin?(
+            <>
+              <button className="btn btn-outline btn-sm nav-btn-sm" onClick={()=>setView("admin")}>Admin</button>
+              <button className="btn btn-gold btn-sm nav-btn-sm" onClick={()=>{setIsAdmin(false);setMember(null);setMemOpen(null);setView("landing");}}>🔒 Log Out</button>
+            </>
+          ):member?(
             <>
               <button className="btn btn-outline btn-sm nav-btn-sm" onClick={()=>{setView("portal");setPortalTab("dashboard");}}>Portal</button>
-              <button className="btn btn-outline btn-sm nav-btn-sm" onClick={()=>{setMember(null);setView("landing");}}>Out</button>
+              <button className="btn btn-gold btn-sm nav-btn-sm" onClick={()=>{setMember(null);setView("landing");}}>🔒 Log Out</button>
             </>
           ):(
             <>
