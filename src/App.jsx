@@ -434,6 +434,7 @@ export default function App() {
   const [regForm,     setRegForm]     = useState({fullName:"",email:"",phone:"",occupation:"",address:"",state:"",country:"Nigeria",nokName:"",nokPhone:"",nokRelationship:"",bankName:"",accountName:"",accountNumber:"",contributionTier:1,photoId:""});
   const [regErrors,   setRegErrors]   = useState({});
   const [loginForm,   setLoginForm]   = useState({email:"",linkCode:""});
+  const [adminPass,   setAdminPass]   = useState("");   // kept apart from the member login so the password never lands in the Link Code box
   const [loanForm,    setLoanForm]    = useState({amount:"",billType:"",purpose:"",assetType:"",assetDesc:"",dealer:"",repayPlan:""});
   const [billForm,    setBillForm]    = useState({billType:"",amount:"",description:""});
   const [tick,        setTick]        = useState(0); // forces countdown re-render
@@ -1034,12 +1035,16 @@ CoFundBills Cooperative`});
     }
     setLoading(true);
     let q = supabase.from("cfb_members").select("*");
-    if(loginForm.linkCode.trim()) q = q.eq("link_code",loginForm.linkCode.trim().toUpperCase());
-    else q = q.eq("email",loginForm.email.trim().toLowerCase());
-    const {data} = await q.single();
+    const lc = loginForm.linkCode.trim().toUpperCase();
+    const looksLikeCode = /^CFB-[A-Z0-9-]+$/.test(lc);
+    if(loginForm.email.trim()) q = q.ilike("email",loginForm.email.trim());
+    else if(looksLikeCode) q = q.eq("link_code",lc);
+    else { setLoading(false); showToast("That is not a member link code. Link codes look like CFB-XXXXXX.","error"); return; }
+    const {data} = await q.limit(1).maybeSingle();
     setLoading(false);
-    if(!data){ showToast("Member not found","error"); return; }
+    if(!data){ showToast(loginForm.email.trim()?"No member with that email":"No member with that link code","error"); return; }
     setMember(mapMember(data));
+    setLoginForm({email:"",linkCode:""});
     setPortalTab("dashboard");
     setView("portal");
     setModal(null);
@@ -3595,7 +3600,7 @@ CoFundBills Cooperative
                     </div>
                   </div>
                   <Box title="👤 Profile">
-                    <Row k="Email" v={m.email}/><Row k="Phone" v={m.phone}/><Row k="Occupation" v={m.occupation}/>
+                    <Row k="Link code" v={m.linkCode}/><Row k="Email" v={m.email}/><Row k="Phone" v={m.phone}/><Row k="Occupation" v={m.occupation}/>
                     <Row k="Address" v={[m.address,m.state,m.country].filter(Boolean).join(", ")}/>
                     <Row k="Next of kin" v={[m.nokName,m.nokRelationship,m.nokPhone].filter(Boolean).join(" · ")}/>
                     <Row k="Bank" v={[m.bankName,m.accountName,m.accountNumber].filter(Boolean).join(" · ")}/>
@@ -4402,11 +4407,15 @@ CoFundBills Cooperative
           <div className="modal-hdr"><div className="modal-title">Log In to Your Portal</div></div>
           <div className="modal-body">
             <div className="field"><label>Email Address</label>
-              <input type="email" placeholder="your@email.com" value={loginForm.email} onChange={e=>setLoginForm({...loginForm,email:e.target.value})}/>
+              <input type="email" autoComplete="email" placeholder="e.g. yourname@gmail.com" value={loginForm.email}
+                onChange={e=>setLoginForm({...loginForm,email:e.target.value})}
+                onKeyDown={e=>{if(e.key==="Enter")handleLogin();}}/>
             </div>
-            <div style={{textAlign:"center",color:C.muted,fontSize:12,margin:"4px 0"}}>— or —</div>
+            <div style={{textAlign:"center",color:C.muted,fontSize:12,margin:"4px 0"}}>— or, if you prefer, use your link code —</div>
             <div className="field"><label>Link Code</label>
-              <input type="text" placeholder="CFB-XXXXXX" value={loginForm.linkCode} onChange={e=>setLoginForm({...loginForm,linkCode:e.target.value.toUpperCase()})}/>
+              <input type="text" autoComplete="off" placeholder="e.g. CFB-J7KEV2" value={loginForm.linkCode}
+                onChange={e=>setLoginForm({...loginForm,linkCode:e.target.value.toUpperCase()})}
+                onKeyDown={e=>{if(e.key==="Enter")handleLogin();}}/>
             </div>
           </div>
           <div className="modal-foot">
@@ -4424,14 +4433,14 @@ CoFundBills Cooperative
           <div className="modal-body">
             <div className="field"><label>Admin Password</label>
               <input type="password" placeholder="Enter admin password"
-                value={loginForm.linkCode} onChange={e=>setLoginForm({...loginForm,linkCode:e.target.value})}
-                onKeyDown={e=>{if(e.key==="Enter"){if(loginForm.linkCode===ADMIN_PASS){setIsAdmin(true);setView("admin");close();}else showToast("Incorrect password","error");}}}/>
+                value={adminPass} onChange={e=>setAdminPass(e.target.value)}
+                onKeyDown={e=>{if(e.key==="Enter"){if(adminPass===ADMIN_PASS){setIsAdmin(true);setView("admin");setAdminPass("");close();}else showToast("Incorrect password","error");}}}/>
             </div>
           </div>
           <div className="modal-foot">
             <button className="btn btn-ghost btn-sm" onClick={close}>Cancel</button>
             <button className="btn btn-navy" onClick={()=>{
-              if(loginForm.linkCode===ADMIN_PASS){setIsAdmin(true);setView("admin");close();}
+              if(adminPass===ADMIN_PASS){setIsAdmin(true);setView("admin");setAdminPass("");close();}
               else showToast("Incorrect password","error");
             }}>Enter</button>
           </div>
