@@ -168,6 +168,28 @@ const getReminderWeekStart = (deadline) => {
   return d;
 };
 
+// Reminder helpers: who still owes the next payment, and how close the deadline is
+const _dayStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const cellDeadline = (cell) => cell?.next_payment_deadline
+  ? new Date(String(cell.next_payment_deadline).slice(0,10)+"T12:00:00")
+  : new Date(new Date().getFullYear(), new Date().getMonth()+1, 0, 12);
+// whole days from today to the cell's deadline (negative = overdue)
+const daysToDeadline = (cell) => Math.round((_dayStart(cellDeadline(cell)) - _dayStart(new Date()))/(1000*60*60*24));
+// true while the member has not yet paid the month now due (cell month + 1)
+const owesNext = (mem, cell) => {
+  const paid = mem?.monthsContributed||0;
+  return paid < (cell.month_number||1)+1 && paid < CYCLE_MONTHS;
+};
+
+// Remember (in this browser) who was reminded today, so a second push is flagged
+const _remindKey = (cellCode, linkCode) => {
+  const d = new Date();
+  return `cfb_reminded_${cellCode}_${linkCode}_${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+};
+const remindedToday = (cellCode, linkCode) => { try { return localStorage.getItem(_remindKey(cellCode, linkCode)); } catch(e) { return null; } };
+const markReminded = (cellCode, linkCode) => { try { localStorage.setItem(_remindKey(cellCode, linkCode), new Date().toLocaleTimeString("en-NG",{hour:"2-digit",minute:"2-digit"})); } catch(e) {} };
+const _remindBusy = new Set(); // blocks a double-click while an email is going out
+
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString("en-NG",{
   day:"numeric", month:"long", year:"numeric"
 }) : "—";
@@ -1295,6 +1317,56 @@ The member has been notified by email to make their first contribution of ${fmtN
     }
     await loadMembers(); await loadCells(); await loadFunds();
     showToast(`Month ${monthNum} payment (received ${recvLabel}) recorded for ${mem.fullName}`);
+  };
+
+  // = Send a payment reminder to ONE member of a cell (the Remind button in the payments panel) =
+  const sendMemberReminder = async (cellCode, linkCode) => {
+    const cell = cells.find(c=>c.cell_code===cellCode);
+    const mem = members[linkCode];
+    if(!cell||!mem) return;
+    if(!mem.email){ showToast(`${mem.fullName} has no email on record.`,"error"); return; }
+    const t = getTier(cell.contribution_tier||mem.contributionTier||1);
+    const dueMonth = (mem.monthsContributed||0)+1;
+    const dl = cellDeadline(cell);
+    const days = daysToDeadline(cell);
+    const busyKey = cellCode+"|"+linkCode;
+    if(_remindBusy.has(busyKey)) return;
+    const before = remindedToday(cellCode, linkCode);
+    const ok = window.confirm(
+      `Send a payment reminder email to ${mem.fullName}?\n\n`+
+      `Month ${dueMonth} · ${fmtNGN(t.monthly)} · deadline ${fmtDate(dl)}\n`+
+      (before ? `\n⚠️ You already reminded ${mem.fullName} today at ${before}. Send again?` : ""));
+    if(!ok) return;
+    _remindBusy.add(busyKey);
+    try {
+    const when = days<0 ? `⚠️ OVERDUE since ${fmtDate(dl)}` : days===0 ? "⚠️ Due TODAY" : `Due in ${days} day(s)`;
+    await sendEmail({
+      to_email:mem.email, to_name:mem.fullName,
+      subject:`CoFundBills — Month ${dueMonth} Contribution ${days<0?"Overdue":"Reminder"}`,
+      message:`Dear ${mem.fullName},
+
+This is a reminder that your Month ${dueMonth} contribution for your CoFundBills ${t.label} cell (${cellCode}) has not yet been recorded.
+
+Amount Due: ${fmtNGN(t.monthly)}
+Deadline: ${fmtDate(dl)}
+${when}
+
+Payment Details:
+Account Name: Royal Tech Partnership & Investment Limited
+Bank: Zenith Bank
+Account Number: 1016621205
+Reference: ${mem.linkCode}
+
+After payment, send proof via WhatsApp to +234 909 999 4816. If you have already paid, please send your proof so we can record it.
+
+Missing the deadline costs you ${Math.abs(t.pts.missed)} CoFund Credit Score points.
+
+CoFundBills Cooperative
++234 806 163 1222 | +234 909 999 4816`,
+    });
+    markReminded(cellCode, linkCode);
+    showToast(`Reminder sent to ${mem.fullName}.`);
+    } finally { _remindBusy.delete(busyKey); }
   };
 
   const completeCycle = async (cellCode, seats) => {
@@ -3499,13 +3571,23 @@ ${inviteLink}`;
               const today = new Date();
               const lastDayOfMonth = new Date(today.getFullYear(), today.getMonth()+1, 0);
               const daysLeft = Math.ceil((lastDayOfMonth-today)/(1000*60*60*24));
+              const AVATAR_CODES_REM = new Set(["CFB-RVZYUB","CFB-T9Y6JP","CFB-BNAH26","CFB-B83MYM","CFB-MQUVPZ"]);
+              // only members who have NOT yet paid the month now due
+              const targets = [];
+              for(const cell of cells.filter(c=>c.status==="active")){
+                for(const seat of (cell.seats||[]).filter(s=>s.seat_type==="contributing"&&!AVATAR_CODES_REM.has(s.link_code))){
+                  const mem = members[seat.link_code];
+                  if(mem?.email && owesNext(mem,cell)) targets.push({cell,mem});
+                }
+              }
+              if(targets.length===0){ showToast("Everyone is paid up for the month now due. No reminders needed."); return; }
+              if(!window.confirm(`Send reminders to these ${targets.length} member(s) who still owe?\n\n`+targets.map(x=>"• "+x.mem.fullName).join("\n"))) return;
               let sent = 0;
               for(const cell of cells.filter(c=>c.status==="active")){
                 const t = getTier(cell.contribution_tier||1);
-                const AVATAR_CODES_REM = new Set(["CFB-RVZYUB","CFB-T9Y6JP","CFB-BNAH26","CFB-B83MYM","CFB-MQUVPZ"]);
                 for(const seat of (cell.seats||[]).filter(s=>s.seat_type==="contributing"&&!AVATAR_CODES_REM.has(s.link_code))){
                   const mem = members[seat.link_code];
-                  if(mem?.email){
+                  if(mem?.email && owesNext(mem,cell)){
                     await sendEmail({
                       to_email:mem.email, to_name:mem.fullName,
                       subject:`CoFundBills — Monthly Contribution Reminder`,
@@ -3513,7 +3595,7 @@ ${inviteLink}`;
 
 This is your monthly contribution reminder for your CoFundBills ${t.label} contribution cell (${cell.cell_code}).
 
-Month ${cell.month_number||1} of 10
+Month ${(mem.monthsContributed||0)+1} of 10
 Amount Due: ${fmtNGN(t.monthly)}
 Deadline: Last day of this month (${fmtDate(lastDayOfMonth)})
 ${daysLeft<=7?"⚠️ URGENT: Only "+daysLeft+" day(s) remaining!":""}
@@ -3916,6 +3998,8 @@ CoFundBills Cooperative
                           const cm = c.month_number||1;
                           const done = paid>=CYCLE_MONTHS;
                           const upToDate = paid>=cm;
+                          const daysLeft = daysToDeadline(c);
+                          const showRemind = !done && owesNext(m,c) && daysLeft<=3;
                           return(
                             <div key={sx.link_code} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",padding:"8px 0",borderTop:"1px solid #DCFCE7"}}>
                               <div>
@@ -3929,6 +4013,13 @@ CoFundBills Cooperative
                                     onClick={()=>handleRecordCellPayment(c.cell_code,sx.link_code)}>
                                     ✅ Record Month {next} Payment{upToDate?" (advance)":""}
                                   </button>}
+                              {showRemind&&(
+                                <button className="btn btn-sm" style={{background:daysLeft<0?"#DC2626":"#F59E0B",color:"#fff"}}
+                                  title={daysLeft<0?`Overdue by ${-daysLeft} day(s)`:daysLeft===0?"Due today":`Due in ${daysLeft} day(s)`}
+                                  onClick={()=>sendMemberReminder(c.cell_code,sx.link_code)}>
+                                  {remindedToday(c.cell_code,sx.link_code)?`✓ Reminded ${remindedToday(c.cell_code,sx.link_code)} · again?`:`📧 Remind · ${daysLeft<0?`${-daysLeft}d overdue`:daysLeft===0?"due today":`${daysLeft}d left`}`}
+                                </button>
+                              )}
                             </div>
                           );
                         })}
